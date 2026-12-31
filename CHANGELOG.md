@@ -2,9 +2,9 @@
 
 格式參考 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)，版本號遵循 [語意化版本](https://semver.org/lang/zh-TW/)。
 
-## [1.3.1] — 2026-12-31（Mac；Windows 準備中）
+## [1.3.1] — 2026-12-31
 
-學詞不再改壞正常的字，第一次設定直接按「繼續」就能用。先提供 Mac 版的下載，Windows 版編好之後才會變成「最新版」並自動更新。
+學詞不再改壞正常的字，第一次設定直接按「繼續」就能用。Windows 和 Mac 都有。
 
 ### 學習
 
