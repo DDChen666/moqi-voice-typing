@@ -24,7 +24,7 @@
 
 ## 2. 執行安裝檔
 
-<img src="media/smartscreen-windows.png" width="100%" alt="示意圖：先按「其他資訊」，再按「仍要執行」">
+<img src="media/smartscreen-windows.png" width="100%" alt="先按「其他資訊」，再按「仍要執行」">
 
 1. 雙擊下載好的 `Moqi_x.y.z_x64-setup.exe`。
 2. 會跳出藍色的「**Windows 已保護您的電腦**」視窗，寫著「Microsoft Defender SmartScreen 已防止某個無法辨識的應用程式啟動」。按那段文字下面的「**其他資訊**」。
