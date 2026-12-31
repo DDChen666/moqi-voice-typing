@@ -108,6 +108,14 @@ const EntryRow: React.FC<{
               .join(t("moqi.history.listSeparator")),
           }),
         );
+      } else if (taught.undone.length > 0) {
+        toast.success(
+          t("moqi.history.undone", {
+            list: taught.undone
+              .map(([from, to]) => `${from} → ${to}`)
+              .join(t("moqi.history.listSeparator")),
+          }),
+        );
       } else {
         toast.success(t("moqi.history.correctedOnly"));
       }

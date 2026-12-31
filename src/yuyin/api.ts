@@ -81,6 +81,8 @@ export interface Taught {
   noted: [string, string][];
   /** Words now in the dictionary (and listened for when recognizing). */
   words: string[];
+  /** Corrections the user changed back, which no longer apply. */
+  undone: [string, string][];
 }
 
 /** A correction learned from the user's edits (learn.rs). */
@@ -149,6 +151,10 @@ export const yuyinApi = {
   /** Apply a learned correction from now on, or forget it for good. */
   setLearned: (from: string, to: string, active: boolean) =>
     invoke<void>("yuyin_set_learned", { from, to, active }),
+  openPrivacySettings: (microphone: boolean) =>
+    invoke<void>("yuyin_open_privacy_settings", { microphone }),
+  forgetPermission: (microphone: boolean) =>
+    invoke<void>("yuyin_forget_permission", { microphone }),
   /** The key itself never reaches the frontend; only whether one is stored
    * for the service at `baseUrl` (default: the saved service). Each service
    * has its own key. */

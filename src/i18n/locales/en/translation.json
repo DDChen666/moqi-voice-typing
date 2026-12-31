@@ -754,7 +754,10 @@
       "allLocal": "All local",
       "editSelection": "Editing the selection",
       "editing": "Editing",
-      "translating": "Translating"
+      "translating": "Translating",
+      "learned": "Learned",
+      "learnedUndo": "Undo",
+      "learnedUndone": "OK, not learning that"
     }
   },
   "secureInput": {
@@ -879,7 +882,7 @@
       "cancelCorrection": "Cancel",
       "learned": "Learned: {{list}}. It will be right next time.",
       "listSeparator": ", ",
-      "noted": "Noted: {{list}}. It sounds different, so it looks like a rewording; make the same change once more and Moqi applies it.",
+      "noted": "Noted: {{list}}. It looks like a rewording, or an everyday word; make the same change once more and it's applied automatically.",
       "correctedOnly": "Updated. That added or removed words rather than fixing a misheard one, so no correction was learned.",
       "correctFailed": "Couldn't save that. Please try again.",
       "repasteHint": "Go back to the previous app and paste this",
@@ -902,7 +905,8 @@
       "dictionary": "Your dictionary words (so the clean-up keeps your spelling)",
       "appAndTitle": "App name, window title (only “style: {{style}}” was sent)",
       "delete": "Delete",
-      "more": "Load more"
+      "more": "Load more",
+      "undone": "No longer applied: {{list}}."
     },
     "levels": {
       "raw": "As spoken",
@@ -983,7 +987,7 @@
     "learn": {
       "settingsGroup": "Learning",
       "title": "Learn from my corrections",
-      "description": "Correct a word Moqi typed and Moqi remembers it, so it's right next time. A misheard word (one corrected to an English term, or to a word that sounds alike) is learned the first time; a change that sounds different, the second time (so a change of mind isn't mistaken for a misheard word). Learned words also join the dictionary, which recognition listens for.",
+      "description": "Correct a word Moqi typed and Moqi remembers it, so it's right next time, and tells you on screen what it learned. A misheard word (one corrected to an English term, or to a word that sounds alike) is learned the first time; a change that sounds different, or of an everyday word, the second time (so a change of mind isn't mistaken for a misheard word). If it learned something wrong, press Undo or change the word back, and it stops. Learned words also join the dictionary, which recognition listens for.",
       "privacy": "Compared on this computer only. Only the corrected words are kept (e.g. “Supabsee → Supabase”), never the whole text, and nothing is sent. Password boxes are never read. To see your corrections, Moqi asks apps like VS Code, Slack and Chrome to let Accessibility read their text boxes. Turned off, Moqi stops learning on its own; you can still teach it with “Correct” in the history. Manage what it learned on the Dictionary page.",
       "askTitle": "Let Moqi learn from your corrections?",
       "askBody": "When you correct a word Moqi typed (say “Supabsee” to “Supabase”), Moqi remembers it on this computer and gets it right next time. Only the corrected words are kept, never the whole text, and nothing is sent. You can change this in Settings.",
@@ -1091,7 +1095,6 @@
       "rawPoint1": "Stays on this computer, offline",
       "rawPoint2": "Free, no account needed",
       "rawPoint3": "Fastest: about 0.6 s after release",
-      "recommended": "Recommended",
       "tidySummary": "Drops fillers, keeps your corrected version, formats for the app you're in.",
       "tidyPoint1": "Only the recognized text and your dictionary are sent, never audio",
       "tidyPoint2": "Needs a DeepSeek API key (pay as you go)",
@@ -1099,12 +1102,20 @@
       "keyPlaceholder": "Paste your DeepSeek API key (sk-…)",
       "keyNote": "Stored in this computer's keychain, never in a file. No key yet?",
       "getKey": "Get one from DeepSeek",
-      "skip": "Skip for now, use As spoken",
       "tryTitle": "Try it here",
       "tryHint": "Hold {{key}}, say something, let go",
       "tryDone": "It works!",
       "tryPlaceholder": "Hold {{key}}, say something, let go — it appears here",
-      "tryIdeas": "Try mixing languages, or correcting yourself mid-sentence"
+      "tryIdeas": "Try mixing languages, or correcting yourself mid-sentence",
+      "openSettings": "Open System Settings",
+      "micWaiting": "Click “Allow” in the window that appears. No window? Open System Settings and switch Moqi on.",
+      "micWaitingWindows": "Turn on “Microphone access” and “Let desktop apps access your microphone”, then come back here.",
+      "accessibilityWaiting": "Switch Moqi on in the list in System Settings, then come back here.",
+      "rawBadge": "Ready to use",
+      "tidyBadge": "Needs an API key",
+      "noKeyYet": "No key yet? You can still continue: Moqi keeps your words as spoken; later, choose Tidy in Settings and paste one.",
+      "tryIdeasRaw": "Try mixing languages in one sentence",
+      "atLogin": "Open Moqi at login (you can change this in Settings)"
     }
   },
   "windows": {
@@ -1168,7 +1179,8 @@
         "keySaved": "Key saved to Credential Manager"
       },
       "onboarding": {
-        "keyNote": "Stored in this computer's Windows Credential Manager, never in a file. No key yet?"
+        "keyNote": "Stored in this computer's Windows Credential Manager, never in a file. No key yet?",
+        "openSettings": "Open Settings"
       }
     }
   }

@@ -208,6 +208,79 @@ pub fn yuyin_report_error(message: String) {
     log::error!("frontend: {message}");
 }
 
+/// The system settings page of a permission onboarding waits for. macOS asks
+/// for the microphone only once: after a "Don't Allow", that page is the only
+/// way left, and nothing said so.
+#[tauri::command]
+#[specta::specta]
+pub fn yuyin_open_privacy_settings(microphone: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let page = if microphone {
+            "Privacy_Microphone"
+        } else {
+            "Privacy_Accessibility"
+        };
+        tauri_plugin_opener::open_url(
+            format!("x-apple.systempreferences:com.apple.preference.security?{page}"),
+            None::<&str>,
+        )
+        .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = microphone; // the only permission asked for here
+        crate::commands::audio::open_microphone_privacy_settings()
+    }
+}
+
+/// macOS's AVAuthorizationStatus for the microphone: 0 not asked,
+/// 1 restricted, 2 denied, 3 allowed.
+#[cfg(target_os = "macos")]
+fn microphone_status() -> isize {
+    use objc2::{class, msg_send};
+    use objc2_foundation::NSString;
+    let audio = NSString::from_str("soun"); // AVMediaTypeAudio
+    unsafe { msg_send![class!(AVCaptureDevice), authorizationStatusForMediaType: &*audio] }
+}
+
+/// Drop a permission entry of Moqi's that doesn't count (macOS), so that
+/// asking again starts clean; one in force is left alone. The entry belongs
+/// to one signing certificate: after an update signed with another, System
+/// Settings shows Moqi switched on while macOS refuses it, and switching it
+/// off and on doesn't help. After a "Don't Allow", it lets macOS ask again.
+#[tauri::command]
+#[specta::specta]
+pub async fn yuyin_forget_permission(app: AppHandle, microphone: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        // Without an entry there is nothing to drop, and no harm in trying.
+        let (granted, service) = if microphone {
+            let status = microphone_status();
+            log::info!("Microphone permission before asking: status {status}");
+            (status == 3, "Microphone")
+        } else {
+            let trusted = tauri_plugin_macos_permissions::check_accessibility_permission().await;
+            log::info!("Accessibility permission before asking: trusted {trusted}");
+            (trusted, "Accessibility")
+        };
+        if granted {
+            return Ok(());
+        }
+        let done = std::process::Command::new("/usr/bin/tccutil")
+            .args(["reset", service, &app.config().identifier])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !done.status.success() {
+            return Err(String::from_utf8_lossy(&done.stderr).trim().to_string());
+        }
+        log::info!("Cleared the old {service} entry");
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, microphone);
+    Ok(())
+}
+
 /// Run the clean-up on sample text with the current settings and report
 /// errors (bad key, timeout) instead of falling back.
 #[tauri::command]

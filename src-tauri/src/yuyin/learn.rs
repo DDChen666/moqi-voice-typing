@@ -88,7 +88,10 @@ pub struct Rule {
 /// learned with it are turned off (see [`punctuated_off`]).
 /// 5 (2026-10-09): a common word needs correcting twice (see
 /// [`common_word`]); rules learned from one are checked again.
-const CRITERIA: u32 = 5;
+/// 6 (2026-12-31): the common words now include the ones people in Taiwan
+/// say (影片) and numbers (第三批, 一次); rules learned from one are checked
+/// again.
+const CRITERIA: u32 = 6;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Store {
@@ -134,7 +137,7 @@ fn with_store<T>(app: &AppHandle, f: impl FnOnce(&mut Store) -> (T, bool)) -> T 
             debug!("learn: {off} correction(s) learned with punctuation are off now");
         }
     }
-    if store.criteria < 5 {
+    if store.criteria < 6 {
         let off = common_off(store, now_ms());
         if off > 0 {
             debug!("learn: {off} correction(s) of common words are off now");
@@ -180,7 +183,67 @@ pub fn apply(app: &AppHandle, text: &str) -> String {
     }
     // Longer first, so 蘇帕貝斯 wins over 貝斯.
     rules.sort_by_key(|(from, _)| std::cmp::Reverse(from.chars().count()));
-    apply_by_sound(&apply_rules(text, &rules), &rules)
+    let dictionary = config::get(app).vocab;
+    correct(text, &rules, &dictionary)
+}
+
+/// `text` with `rules` applied, leaving alone the everyday words and the
+/// dictionary's words they would cut into.
+fn correct(text: &str, rules: &[(String, String)], dictionary: &[String]) -> String {
+    apply_by_sound(&apply_rules(text, rules, dictionary), rules, dictionary)
+}
+
+/// The longest everyday word in the common-word lists, in characters.
+const LONGEST_COMMON: usize = 4;
+
+/// Whether replacing `chars[at..at + len]` would cut into an everyday word or
+/// a dictionary word: one that reaches past either end of it. Chinese has no
+/// spaces, so 過客 (→ grok) is also in 通過客戶, and what sounds like it in
+/// 如果可以. A word wholly inside the spot is no reason to leave it (他們也 →
+/// timing), nor, unless `whole`, is the spot itself.
+fn cuts_a_word(
+    chars: &[char],
+    at: usize,
+    len: usize,
+    dictionary: &[Vec<char>],
+    whole: bool,
+) -> bool {
+    let end = at + len;
+    let reaches_out = |start: usize, stop: usize| {
+        start < end
+            && stop > at
+            && (start < at || stop > end || (whole && (start, stop) == (at, end)))
+    };
+    let longest = dictionary
+        .iter()
+        .map(Vec::len)
+        .fold(LONGEST_COMMON, usize::max);
+    for start in at.saturating_sub(longest - 1)..end {
+        for stop in (start + 2)..=(start + LONGEST_COMMON).min(chars.len()) {
+            if reaches_out(start, stop) && chars[start..stop].iter().all(|&c| is_han(c)) {
+                let word: String = chars[start..stop].iter().collect();
+                if common_word(&word) {
+                    return true;
+                }
+            }
+        }
+        if dictionary
+            .iter()
+            .any(|w| reaches_out(start, start + w.len()) && chars[start..].starts_with(w))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// The dictionary's Chinese words, as characters (see [`cuts_a_word`]).
+fn chinese_words(dictionary: &[String]) -> Vec<Vec<char>> {
+    dictionary
+        .iter()
+        .map(|w| w.trim().chars().collect::<Vec<char>>())
+        .filter(|w| w.len() >= 2 && w.iter().all(|&c| is_han(c)))
+        .collect()
 }
 
 /// The recognizer spells an English name it doesn't know with whatever
@@ -189,33 +252,34 @@ pub fn apply(app: &AppHandle, text: &str) -> String {
 /// term also replaces any Chinese spelling that sounds like the one taught
 /// (two characters or more). Corrections between Chinese words stay exact:
 /// a word that sounds like 時辰 may well be meant.
-fn apply_by_sound(text: &str, rules: &[(String, String)]) -> String {
-    let by_sound: Vec<(Vec<Vec<String>>, &str)> = rules
+///
+/// Only each character's usual reading counts: 需 can also be read nuo, and
+/// matching any reading turned 我們需要 into 我 mona 要 for someone who had
+/// taught 夢娜 -> mona. Everyday words are left whole (see [`cuts_a_word`]).
+fn apply_by_sound(text: &str, rules: &[(String, String)], dictionary: &[String]) -> String {
+    let by_sound: Vec<(Vec<String>, &str)> = rules
         .iter()
         .filter(|(from, to)| {
             is_english(to) && from.chars().count() >= 2 && from.chars().all(is_han)
         })
-        .filter_map(|(from, to)| syllables(from).map(|s| (s, to.as_str())))
+        .filter_map(|(from, to)| {
+            let usual: Option<Vec<String>> = from.chars().map(usual_reading).collect();
+            usual.map(|s| (s, to.as_str()))
+        })
         .collect();
     if by_sound.is_empty() {
         return text.to_string();
     }
-    use pinyin::ToPinyinMulti;
+    let dictionary = chinese_words(dictionary);
     let chars: Vec<char> = text.chars().collect();
-    let readings: Vec<Option<Vec<String>>> = chars
-        .iter()
-        .map(|c| {
-            c.to_pinyin_multi()
-                .map(|r| r.into_iter().map(|p| fuzzy(p.plain())).collect())
-        })
-        .collect();
-    let sounds_like = |at: usize, syllables: &[Vec<String>]| {
+    let readings: Vec<Option<String>> = chars.iter().map(|&c| usual_reading(c)).collect();
+    let sounds_like = |at: usize, syllables: &[String]| {
         at + syllables.len() <= chars.len()
-            && syllables.iter().enumerate().all(|(k, want)| {
-                readings[at + k]
-                    .as_ref()
-                    .is_some_and(|have| have.iter().any(|r| want.contains(r)))
-            })
+            && syllables
+                .iter()
+                .enumerate()
+                .all(|(k, want)| readings[at + k].as_ref() == Some(want))
+            && !cuts_a_word(&chars, at, syllables.len(), &dictionary, true)
     };
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
@@ -255,21 +319,102 @@ fn is_han(c: char) -> bool {
     ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3400}'..='\u{4dbf}').contains(&c)
 }
 
-fn apply_rules(text: &str, rules: &[(String, String)]) -> String {
+fn apply_rules(text: &str, rules: &[(String, String)], dictionary: &[String]) -> String {
+    let chinese = chinese_words(dictionary);
     rules.iter().fold(text.to_string(), |text, (from, to)| {
-        replace_whole(&text, from, to)
+        // Longer terms that contain `from`: Code -> Kodi must not touch the
+        // Code of Claude Code, whether that is a dictionary term or what
+        // another correction just wrote.
+        let terms: Vec<&str> = dictionary
+            .iter()
+            .chain(rules.iter().map(|(_, written)| written))
+            .map(|w| w.trim())
+            .filter(|w| w.len() > from.len() && find_ignoring_case(w, from, 0).is_some())
+            .collect();
+        replace_whole(&text, from, to, &terms, &chinese)
     })
+}
+
+/// Like `str::find` from byte `start`, ignoring the case of ASCII letters.
+fn find_ignoring_case(text: &str, what: &str, start: usize) -> Option<usize> {
+    let (text, what) = (text.as_bytes(), what.as_bytes());
+    if what.is_empty() || text.len() < what.len() {
+        return None;
+    }
+    (start..=text.len() - what.len()).find(|&i| text[i..i + what.len()].eq_ignore_ascii_case(what))
+}
+
+/// Whether two characters belong to one Latin word.
+fn glued(a: Option<char>, b: Option<char>) -> bool {
+    matches!((a, b), (Some(a), Some(b)) if a.is_ascii_alphanumeric() && b.is_ascii_alphanumeric())
+}
+
+/// Where `what` is in `text` as whole words, ignoring case.
+fn whole_spans(text: &str, what: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut search = 0;
+    while let Some(at) = find_ignoring_case(text, what, search) {
+        let end = at + what.len();
+        if !glued(text[..at].chars().next_back(), what.chars().next())
+            && !glued(what.chars().next_back(), text[end..].chars().next())
+        {
+            spans.push((at, end));
+        }
+        search = end;
+    }
+    spans
+}
+
+/// Ordinary words that product names end in (Google Cloud, Visual Studio Code).
+const NAME_WORDS: &[&str] = &[
+    "air", "app", "book", "chat", "cloud", "code", "drive", "flow", "hub", "lab", "mail", "make",
+    "map", "maps", "max", "mini", "music", "note", "notes", "pay", "play", "plus", "pro", "search",
+    "store", "studio", "web", "work",
+];
+
+/// Whether `word`, right after `before`, ends a longer English name: an
+/// ordinary word, capitalized like the word it follows. Cloud -> Claude is
+/// right on its own and wrong in Google Cloud.
+fn ends_a_name(before: &str, word: &str) -> bool {
+    let capital = |w: &str| w.starts_with(|c: char| c.is_ascii_uppercase());
+    let Some(before) = before.strip_suffix(' ') else {
+        return false;
+    };
+    let start = before
+        .rfind(|c: char| !c.is_ascii_alphanumeric())
+        .map_or(0, |i| {
+            i + before[i..].chars().next().map_or(1, char::len_utf8)
+        });
+    capital(word)
+        && capital(&before[start..])
+        && NAME_WORDS.iter().any(|w| w.eq_ignore_ascii_case(word))
 }
 
 /// Replace `from` with `to`, but not inside a longer Latin word ("cloud" in
 /// "cloudy"), and not where `to` is already written out (applying
-/// Claude → Claude Code twice must not give "Claude Code Code").
-fn replace_whole(text: &str, from: &str, to: &str) -> String {
+/// Claude → Claude Code twice must not give "Claude Code Code"). Nor inside
+/// one of the longer `terms`, nor where it would cut a Chinese word in two.
+fn replace_whole(
+    text: &str,
+    from: &str,
+    to: &str,
+    terms: &[&str],
+    chinese: &[Vec<char>],
+) -> String {
     if from.is_empty() {
         return text.to_string();
     }
+    if !text.contains(from) {
+        return text.to_string();
+    }
     let inner = to.find(from);
-    let glued = |a: Option<char>, b: Option<char>| matches!((a, b), (Some(a), Some(b)) if a.is_ascii_alphanumeric() && b.is_ascii_alphanumeric());
+    let in_terms: Vec<(usize, usize)> = terms.iter().flat_map(|t| whole_spans(text, t)).collect();
+    let is_chinese = from.chars().all(is_han);
+    let chars: Vec<char> = if is_chinese {
+        text.chars().collect()
+    } else {
+        Vec::new()
+    };
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
     let mut search = 0;
@@ -280,7 +425,17 @@ fn replace_whole(text: &str, from: &str, to: &str) -> String {
             inner.is_some_and(|k| at >= k && text.get(at - k..).is_some_and(|t| t.starts_with(to)));
         let inside_word = glued(text[..at].chars().next_back(), from.chars().next())
             || glued(from.chars().next_back(), text[end..].chars().next());
-        if !written_out && !inside_word {
+        let inside_term = in_terms.iter().any(|&(s, e)| s <= at && end <= e);
+        let cuts = is_chinese
+            && cuts_a_word(
+                &chars,
+                text[..at].chars().count(),
+                from.chars().count(),
+                chinese,
+                false,
+            );
+        if !written_out && !inside_word && !inside_term && !cuts && !ends_a_name(&text[..at], from)
+        {
             out.push_str(&text[last..at]);
             out.push_str(&spaced(
                 text[..at].chars().next_back(),
@@ -315,14 +470,24 @@ pub fn after_paste(app: &AppHandle, front: Option<FrontApp>, pasted: String, hea
             return;
         };
         let dictionary = config::get(&app).vocab;
-        let found = learnable(&pasted, &normalize(&heard), &edited, &dictionary);
+        let heard = normalize(&heard);
+        let (found, undone) = with_store(&app, |store| {
+            let undone = undo_into(store, &pasted, &edited, now_ms());
+            let found = learnable(&pasted, &heard, &edited, &dictionary, &store.rules, &undone);
+            let changed = !undone.is_empty();
+            ((found, undone), changed)
+        });
         debug!(
             "learn: {} correction(s) in {}",
             found.len(),
             front.bundle_id
         );
-        if !found.is_empty() {
-            record(&app, &found);
+        if found.is_empty() && undone.is_empty() {
+            return;
+        }
+        let learned = record(&app, &found);
+        if let Some((from, to)) = learned.first() {
+            super::output::show_learned(&app, from, to, learned.len() - 1, generation);
         }
     });
 }
@@ -649,7 +814,8 @@ fn correction(
 
 // ---------------------------------------------------------------- remembering
 
-fn record(app: &AppHandle, found: &[(String, String)]) {
+/// Learn `found`; returns what applies from now on that didn't before.
+fn record(app: &AppHandle, found: &[(String, String)]) -> Vec<(String, String)> {
     let learned = with_store(app, |store| {
         let learned = learn_into(store, found, now_ms(), false);
         (learned, true)
@@ -658,6 +824,7 @@ fn record(app: &AppHandle, found: &[(String, String)]) {
     add_to_dictionary(app, &dictionary_words(&learned));
     // A correction changed back may have taken its word's reason away.
     tidy_dictionary(app);
+    learned
 }
 
 /// The corrected words worth a dictionary entry: misheard terms only, so a
@@ -679,20 +846,30 @@ pub struct Taught {
     pub noted: Vec<(String, String)>,
     /// Words now in the dictionary (and listened for by the recognizer).
     pub words: Vec<String>,
+    /// Corrections the user changed back, which no longer apply.
+    pub undone: Vec<(String, String)>,
 }
 
 /// The user corrected `before` (what Moqi typed) into `after` in Moqi's
 /// history: learn the misheard words at once, note the rewordings.
 pub fn teach(app: &AppHandle, before: &str, heard: &str, after: &str) -> Taught {
     let dictionary = config::get(app).vocab;
-    let found = learnable(
-        &normalize(before),
-        &normalize(heard),
-        &normalize(after),
-        &dictionary,
-    );
+    let (before, heard, after) = (normalize(before), normalize(heard), normalize(after));
+    let (found, undone) = with_store(app, |store| {
+        let undone = undo_into(store, &before, &after, now_ms());
+        let found = learnable(&before, &heard, &after, &dictionary, &store.rules, &undone);
+        let changed = !undone.is_empty();
+        ((found, undone), changed)
+    });
     if found.is_empty() {
-        return Taught::default();
+        if !undone.is_empty() {
+            super::sync::changed();
+            tidy_dictionary(app);
+        }
+        return Taught {
+            undone,
+            ..Taught::default()
+        };
     }
     let active = with_store(app, |store| {
         learn_into(store, &found, now_ms(), true);
@@ -721,6 +898,7 @@ pub fn teach(app: &AppHandle, before: &str, heard: &str, after: &str) -> Taught 
         noted: found.into_iter().filter(|f| !active.contains(f)).collect(),
         corrections: active,
         words,
+        undone,
     }
 }
 
@@ -734,21 +912,37 @@ pub fn teach(app: &AppHandle, before: &str, heard: &str, after: &str) -> Taught 
 /// is what was misheard, so when `heard` differs, its corrections are
 /// learned too, but only those that end in a word the user actually wrote
 /// in their fix (so the clean-up's own rewording is never learned).
+///
+/// What an active correction (in `rules`) wrote is not a mistake to learn
+/// from either: it was matched by sound in that one place. And changing one
+/// back (`undone`, see [`undo_into`]) is not a correction of its own.
 fn learnable(
     typed: &str,
     heard: &str,
     edited: &str,
     dictionary: &[String],
+    rules: &[Rule],
+    undone: &[(String, String)],
 ) -> Vec<(String, String)> {
+    let ours = |from: &str| rules.iter().any(|r| r.active && r.to == from);
     let in_dictionary = |word: &str| {
         dictionary
             .iter()
             .any(|d| d.trim().eq_ignore_ascii_case(word.trim()))
     };
-    let fixes = corrections(typed, edited);
+    // As if the undone corrections had never applied.
+    let mut typed = typed.to_string();
+    for (from, to) in undone {
+        for (start, end) in whole_spans(&typed, to).into_iter().rev() {
+            typed.replace_range(start..end, from);
+        }
+    }
+    let typed = typed.as_str();
+    let mut fixes = corrections(typed, edited);
+    fixes.retain(|fix| !undone.contains(fix));
     let mut found: Vec<(String, String)> = fixes
         .iter()
-        .filter(|(from, _)| !in_dictionary(from))
+        .filter(|(from, _)| !in_dictionary(from) && !ours(from))
         .cloned()
         .collect();
     if heard.trim() != typed.trim() {
@@ -756,6 +950,7 @@ fn learnable(
             let the_users_fix = fixes.iter().any(|(_, fixed)| *fixed == to);
             if the_users_fix
                 && !in_dictionary(&from)
+                && !ours(&from)
                 && !found.contains(&(from.clone(), to.clone()))
             {
                 found.push((from, to));
@@ -763,6 +958,52 @@ fn learnable(
         }
     }
     found
+}
+
+/// Stop the corrections the user just changed back: what one wrote is gone
+/// from `edited`, and what it replaced is there again. Read from the text
+/// itself rather than from [`learnable`], which drops every change to a
+/// dictionary word, and learned words are dictionary words: changing 硬片
+/// back to 影片 did nothing, time after time. Returns what was stopped.
+fn undo_into(store: &mut Store, typed: &str, edited: &str, now: f64) -> Vec<(String, String)> {
+    // Rewritten or cleared text says nothing about one word.
+    if corrections(typed, edited).is_empty() {
+        return Vec::new();
+    }
+    let mut undone = Vec::new();
+    for rule in store.rules.iter_mut().filter(|r| r.active && !r.dismissed) {
+        // Where one contains the other (Claude → Claude Code), count the
+        // shorter only outside the longer.
+        let count = |text: &str, what: &str, other: &str| {
+            let longer = if other.len() > what.len() && find_ignoring_case(other, what, 0).is_some()
+            {
+                whole_spans(text, other)
+            } else {
+                Vec::new()
+            };
+            whole_spans(text, what)
+                .into_iter()
+                .filter(|&(s, e)| !longer.iter().any(|&(ls, le)| ls <= s && e <= le))
+                .count()
+        };
+        let (from, to) = (rule.from.as_str(), rule.to.as_str());
+        // Only the capitals differ (Github → GitHub): the same letters are
+        // there before and after.
+        let changed_back = if from.eq_ignore_ascii_case(to) {
+            typed.matches(to).count() > edited.matches(to).count()
+                && edited.matches(from).count() > typed.matches(from).count()
+        } else {
+            count(typed, to, from) > count(edited, to, from)
+                && count(edited, from, to) > count(typed, from, to)
+        };
+        if changed_back {
+            rule.active = false;
+            rule.dismissed = true;
+            rule.changed = now;
+            undone.push((rule.from.clone(), rule.to.clone()));
+        }
+    }
+    undone
 }
 
 /// Worth a dictionary entry: an English term, or two or more Chinese
@@ -930,7 +1171,7 @@ fn infer_learned_words(vocab: &[String], rules: &[Rule]) -> Vec<String> {
 /// not: one same-sound fix of it is likely the user changing their mind
 /// (時間 → 實踐 replaced every later 時間, seen on Windows 2026-10-09).
 fn misheard(from: &str, to: &str) -> bool {
-    if common_word(from) {
+    if common_word(from) || counted(from) {
         return false;
     }
     if is_english(to) {
@@ -943,10 +1184,12 @@ fn misheard(from: &str, to: &str) -> bool {
 /// The common words (data/common_words.txt): about 2,700 everyday words of
 /// two or more characters from jieba's word frequencies, in Simplified,
 /// Traditional and Taiwan forms. 時間 is one; 時辰, 定位 and 代辦, which the
-/// recognizer does write for 時程, 訂位 and 待辦, are not.
+/// recognizer does write for 時程, 訂位 and 待辦, are not. Those come from
+/// newspapers; data/common_words_more.txt adds what people here say (影片).
 static COMMON_WORDS: Lazy<std::collections::HashSet<&'static str>> = Lazy::new(|| {
     include_str!("data/common_words.txt")
         .lines()
+        .chain(include_str!("data/common_words_more.txt").lines())
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .collect()
@@ -956,12 +1199,33 @@ fn common_word(word: &str) -> bool {
     COMMON_WORDS.contains(word.trim())
 }
 
-/// Turn off the corrections of a common word made only once (CRITERIA 5).
-/// Only these: a rule the user turned back on after an earlier recheck stays.
+/// A number, alone or with its counter (第三批, 一次, 兩步): as everyday as
+/// the common words, and far too many to list.
+fn counted(word: &str) -> bool {
+    let word = word.trim();
+    let digits = word.strip_prefix('第').unwrap_or(word);
+    let rest = digits.trim_start_matches(|c: char| "零一二兩三四五六七八九十百千萬".contains(c));
+    rest.len() < digits.len() && rest.chars().count() <= 1
+}
+
+/// A character's usual reading (fuzzy, toneless).
+fn usual_reading(c: char) -> Option<String> {
+    use pinyin::ToPinyin;
+    c.to_pinyin().map(|p| fuzzy(p.plain()))
+}
+
+/// Turn off the corrections of a common word made only once (CRITERIA 5, 6),
+/// except those the user turned on by hand on the dictionary page: that is
+/// the one change that doesn't come with a new sighting.
 fn common_off(store: &mut Store, now: f64) -> usize {
     let mut off = 0;
     for rule in store.rules.iter_mut() {
-        if rule.active && !rule.dismissed && rule.count < TIMES_TO_LEARN && common_word(&rule.from)
+        let by_hand = rule.changed > rule.last_seen;
+        if rule.active
+            && !rule.dismissed
+            && !by_hand
+            && rule.count < TIMES_TO_LEARN
+            && (common_word(&rule.from) || counted(&rule.from))
         {
             rule.active = false;
             rule.changed = now;
@@ -1482,24 +1746,24 @@ mod tests {
     fn an_english_term_gets_spaces_next_to_chinese() {
         let rules = vec![pair("卡洛普", "Kalopp")];
         assert_eq!(
-            apply_rules("請把報告交給卡洛普團隊。", &rules),
+            apply_rules("請把報告交給卡洛普團隊。", &rules, &[]),
             "請把報告交給 Kalopp 團隊。"
         );
         // Already spaced, or next to punctuation: nothing added.
-        assert_eq!(apply_rules("交給 卡洛普。", &rules), "交給 Kalopp。");
+        assert_eq!(apply_rules("交給 卡洛普。", &rules, &[]), "交給 Kalopp。");
     }
 
     #[test]
     fn applies_without_breaking_words() {
         let rules = vec![pair("cloud", "Claude"), pair("這周", "這週")];
         assert_eq!(
-            apply_rules("cloud 說這周會 cloudy", &rules),
+            apply_rules("cloud 說這周會 cloudy", &rules, &[]),
             "Claude 說這週會 cloudy"
         );
         let grow = vec![pair("Claude", "Claude Code")];
-        let once = apply_rules("用 Claude 寫", &grow);
+        let once = apply_rules("用 Claude 寫", &grow, &[]);
         assert_eq!(once, "用 Claude Code 寫");
-        assert_eq!(apply_rules(&once, &grow), once);
+        assert_eq!(apply_rules(&once, &grow, &[]), once);
     }
 
     #[test]
@@ -1709,7 +1973,7 @@ mod tests {
     #[test]
     fn a_half_english_fix_is_not_applied_by_sound() {
         let rules = vec![pair("的購", "的go")];
-        assert_eq!(apply_by_sound("做得夠好", &rules), "做得夠好");
+        assert_eq!(apply_by_sound("做得夠好", &rules, &[]), "做得夠好");
     }
 
     #[test]
@@ -1821,13 +2085,13 @@ mod tests {
         let rules = vec![pair("深拓", "Zentro"), pair("時辰", "時程")];
         // A new spelling of the same sound.
         assert_eq!(
-            apply_by_sound("請用申拓系統處理", &rules),
+            apply_by_sound("請用申拓系統處理", &rules, &[]),
             "請用 Zentro 系統處理"
         );
         // Chinese-to-Chinese corrections stay exact: 實誠 is a real word.
-        assert_eq!(apply_by_sound("他很實誠", &rules), "他很實誠");
+        assert_eq!(apply_by_sound("他很實誠", &rules, &[]), "他很實誠");
         // Nothing that sounds different is touched.
-        assert_eq!(apply_by_sound("請用深度系統", &rules), "請用深度系統");
+        assert_eq!(apply_by_sound("請用深度系統", &rules, &[]), "請用深度系統");
     }
 
     #[test]
@@ -1839,7 +2103,9 @@ mod tests {
                 "請把報告交給 Claude 團隊。",
                 "請把報告交給卡洛普團隊。",
                 "請把報告交給 Kalopp 團隊。",
-                &dictionary
+                &dictionary,
+                &[],
+                &[]
             ),
             vec![pair("卡洛普", "Kalopp")]
         );
@@ -1850,6 +2116,8 @@ mod tests {
                 "接著我們用蘇帕貝斯當後端的資料庫。",
                 "嗯然後我們用蘇帕貝斯當後端的資料庫。",
                 "接著我們用 Supabase 當後端的資料庫。",
+                &[],
+                &[],
                 &[]
             ),
             vec![pair("蘇帕貝斯", "Supabase")]
@@ -1877,5 +2145,152 @@ mod tests {
         let active: Vec<_> = store.rules.iter().filter(|r| r.active).collect();
         assert_eq!(active.len(), 1);
         assert_eq!(active[0].to, "時間");
+    }
+
+    #[test]
+    fn changing_a_correction_back_stops_it_even_for_a_dictionary_word() {
+        // (rule, what Moqi typed with it, what the user changed it back to)
+        for (from, to, typed, edited) in [
+            ("影片", "硬片", "我想硬片看看", "我想影片看看"),
+            ("Code", "Kodi", "打開 Kodi 看看", "打開 Code 看看"),
+            ("cloud", "Claude", "放到 Claude 上", "放到 cloud 上"),
+            // Learned at the start of a text, changed back in the middle.
+            ("周末", "週末", "這週末見", "這周末見"),
+            ("Github", "GitHub", "打開 GitHub 看看", "打開 Github 看看"),
+        ] {
+            let mut store = Store {
+                rules: vec![active(from, to, true)],
+                criteria: CRITERIA,
+                words: words(&[to]),
+            };
+            // Learning put the word in the dictionary, as it does in the app.
+            let dictionary = words(&[to]);
+            let undone = undo_into(&mut store, typed, edited, 9.0);
+            assert_eq!(undone, vec![pair(from, to)], "{from} -> {to}");
+            assert!(!store.rules[0].active && store.rules[0].dismissed);
+            // The change back is not learned as a correction of its own.
+            let found = learnable(typed, typed, edited, &dictionary, &store.rules, &undone);
+            assert!(found.is_empty(), "{found:?}");
+            // And the word leaves the dictionary with it.
+            assert_eq!(tidy(&mut store, &dictionary, 10.0).drop, words(&[to]));
+        }
+    }
+
+    #[test]
+    fn other_edits_do_not_stop_a_correction() {
+        let rule = || Store {
+            rules: vec![active("深拓", "Zentro", true)],
+            criteria: CRITERIA,
+            words: words(&["Zentro"]),
+        };
+        for (typed, edited) in [
+            // Another word was fixed.
+            ("用 Zentro 處理時辰", "用 Zentro 處理時程"),
+            // The term was replaced by something else.
+            ("用 Zentro 處理", "用 Kalopp 處理"),
+            // Matched by sound in the wrong place: that place, not the rule.
+            ("請 Zentro 展業務", "請申拓展業務"),
+            // Deleted, or the sentence rewritten.
+            ("用 Zentro 處理", "處理"),
+        ] {
+            let mut store = rule();
+            assert!(undo_into(&mut store, typed, edited, 9.0).is_empty());
+            assert!(store.rules[0].active, "{typed} -> {edited}");
+            let dictionary = words(&["Zentro"]);
+            let found = learnable(typed, typed, edited, &dictionary, &store.rules, &[]);
+            assert!(found.iter().all(|(from, _)| from != "Zentro"), "{found:?}");
+        }
+    }
+
+    #[test]
+    fn a_term_containing_the_corrected_word_is_left_whole() {
+        let rules = vec![pair("cloud code", "Claude Code"), pair("Code", "Kodi")];
+        let dictionary = words(&["Claude Code"]);
+        assert_eq!(
+            correct("打開 Claude Code 寫", &rules, &dictionary),
+            "打開 Claude Code 寫"
+        );
+        // Also when another correction just wrote it.
+        assert_eq!(
+            correct("打開 cloud code 寫", &rules, &[]),
+            "打開 Claude Code 寫"
+        );
+        // On its own it is still corrected.
+        assert_eq!(correct("打開 Code 寫", &rules, &dictionary), "打開 Kodi 寫");
+    }
+
+    #[test]
+    fn an_ordinary_word_that_ends_a_name_is_left_alone() {
+        let rules = vec![pair("Cloud", "Claude"), pair("Evan", "Kalopp")];
+        for text in ["放在 Google Cloud 上", "用Google Cloud 存"] {
+            assert_eq!(correct(text, &rules, &[]), text);
+        }
+        assert_eq!(correct("問 Cloud 看看", &rules, &[]), "問 Claude 看看");
+        assert_eq!(correct("用 Cloud 寫", &rules, &[]), "用 Claude 寫");
+        // A person's name after another word is still the name.
+        assert_eq!(
+            correct("寫給 Dear Evan 的信", &rules, &[]),
+            "寫給 Dear Kalopp 的信"
+        );
+    }
+
+    #[test]
+    fn corrections_do_not_cut_everyday_words_in_two() {
+        let rules = vec![
+            pair("過客", "grok"),
+            pair("民音", "memes"),
+            pair("夢娜", "mona"),
+            pair("於自", "於至"),
+        ];
+        for text in [
+            "我們需要討論一下",
+            "如果可以的話",
+            "如果可能的話",
+            "效果可能不好",
+            "水果客人",
+            "通過客戶的審核",
+            "這句名言很好",
+            "關於自己的事",
+        ] {
+            assert_eq!(correct(text, &rules, &[]), text);
+        }
+        // Where it stands on its own, it is corrected, however it is spelled.
+        assert_eq!(correct("我問過客這件事", &rules, &[]), "我問 grok 這件事");
+        assert_eq!(correct("請用果客回答", &rules, &[]), "請用 grok 回答");
+        // A dictionary word is left whole like an everyday one.
+        let own = words(&["果客文創"]);
+        assert_eq!(correct("找果客文創設計", &rules, &own), "找果客文創設計");
+    }
+
+    #[test]
+    fn everyday_words_and_numbers_need_correcting_twice() {
+        for (from, to) in [
+            ("影片", "硬片"),
+            ("帳號", "長號"),
+            ("第三批", "ftp"),
+            ("一次", "依次"),
+            ("兩步", "兩部"),
+        ] {
+            assert_eq!(times_needed(from, to), TIMES_TO_LEARN, "{from} -> {to}");
+        }
+        // Not a number with its counter.
+        assert!(!counted("一次函數") && !counted("時辰") && !counted("第"));
+    }
+
+    #[test]
+    fn a_common_word_rule_turned_on_by_hand_stays_on() {
+        let mut store = Store {
+            rules: vec![
+                active("影片", "硬片", true),
+                Rule {
+                    changed: 2.0, // last_seen is 1.0
+                    ..active("帳號", "長號", true)
+                },
+            ],
+            criteria: 5,
+            words: Vec::new(),
+        };
+        assert_eq!(common_off(&mut store, 9.0), 1);
+        assert!(!store.rules[0].active && store.rules[1].active);
     }
 }

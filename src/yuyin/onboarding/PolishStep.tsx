@@ -1,5 +1,6 @@
 // Yuyin fork: setup step 2 — keep the words as spoken (all local), or let
-// Moqi tidy them with the user's own DeepSeek key.
+// Moqi tidy them with the user's own DeepSeek key. As spoken is selected:
+// most people have no key, and 繼續 must work without knowing what one is.
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -74,7 +75,7 @@ export const PolishStep: React.FC<{
   preview?: boolean;
 }> = ({ onDone, preview = false }) => {
   const { t } = useTranslation();
-  const [choice, setChoice] = useState<"raw" | "tidy">("tidy");
+  const [choice, setChoice] = useState<"raw" | "tidy">("raw");
   const [key, setKey] = useState("");
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(
@@ -137,6 +138,7 @@ export const PolishStep: React.FC<{
             onSelect={() => setChoice("raw")}
             icon={<LockIcon className="text-positive" />}
             title={t("moqi.levels.raw")}
+            badge={t("moqi.onboarding.rawBadge")}
             summary={t("moqi.onboarding.rawSummary")}
             points={[
               t("moqi.onboarding.rawPoint1"),
@@ -149,7 +151,7 @@ export const PolishStep: React.FC<{
             onSelect={() => setChoice("tidy")}
             icon={<SparkleIcon className="text-logo-primary" />}
             title={t("moqi.levels.tidy")}
-            badge={t("moqi.onboarding.recommended")}
+            badge={t("moqi.onboarding.tidyBadge")}
             summary={t("moqi.onboarding.tidySummary")}
             points={[
               t("moqi.onboarding.tidyPoint1"),
@@ -205,18 +207,13 @@ export const PolishStep: React.FC<{
         <PrimaryButton
           className="mt-7"
           onClick={() => finish(tidy && key.trim() ? "tidy" : "raw")}
-          disabled={tidy && !key.trim()}
         >
           {t("moqi.onboarding.continue")}
         </PrimaryButton>
-        {tidy && (
-          <button
-            type="button"
-            onClick={() => finish("raw")}
-            className="mt-2.5 text-[12px] text-logo-primary hover:underline"
-          >
-            {t("moqi.onboarding.skip")}
-          </button>
+        {tidy && !key.trim() && (
+          <span className="mt-2.5 text-[12px] text-muted">
+            {t("moqi.onboarding.noKeyYet")}
+          </span>
         )}
       </div>
     </div>

@@ -751,7 +751,10 @@
       "allLocal": "全程本機",
       "editSelection": "改寫選取的文字",
       "editing": "改寫中",
-      "translating": "翻譯中"
+      "translating": "翻譯中",
+      "learned": "學會了",
+      "learnedUndo": "復原",
+      "learnedUndone": "好，不學這個"
     }
   },
   "whatsNew": {
@@ -879,7 +882,7 @@
       "cancelCorrection": "取消",
       "learned": "學會了：{{list}}。下次會寫對。",
       "listSeparator": "、",
-      "noted": "記下了：{{list}}。讀音不同，像是改說法，同樣的改動再做一次才會自動套用。",
+      "noted": "記下了：{{list}}。這像是改說法，或原本就是常用的詞；同樣的改動再做一次才會自動套用。",
       "correctedOnly": "已更新。這次是增刪內容，不是改錯字，所以沒有記成改法。",
       "correctFailed": "沒有存到，請再試一次",
       "repasteHint": "回到剛才的 App，貼上這段文字",
@@ -902,7 +905,8 @@
       "dictionary": "字典裡的詞（讓潤稿照你的寫法）",
       "appAndTitle": "App 名稱、視窗標題（只送出「風格：{{style}}」）",
       "delete": "刪除這一筆",
-      "more": "載入更多"
+      "more": "載入更多",
+      "undone": "不再套用：{{list}}。"
     },
     "levels": {
       "raw": "原話",
@@ -983,7 +987,7 @@
     "learn": {
       "settingsGroup": "學習",
       "title": "從我的修改學習",
-      "description": "你在輸入框裡改正默契打的字，默契會記住，下次就寫對。改成英文詞，或讀音相同、相近的字，改一次就學會；讀音不同的改動改兩次才學（避免把改主意當成聽錯）。學到的詞也會加進字典，辨識時一起參考。",
+      "description": "你在輸入框裡改正默契打的字，默契會記住，下次就寫對，並在畫面上告訴你學會了什麼。改成英文詞，或讀音相同、相近的字，改一次就學會；讀音不同的改動，或原本就是常用的詞，改兩次才學（避免把改主意當成聽錯）。學錯了，按「復原」或把字改回來就會停用。學到的詞也會加進字典，辨識時一起參考。",
       "privacy": "只在這台電腦上比對，只保存改過的詞（例如「蘇帕貝斯 → Supabase」），不保存整段文字，也不會送出。密碼欄不會讀。為了看得到你的修改，默契會請 VS Code、Slack、Chrome 這類 App 開放輸入框給輔助使用功能讀取。關掉後只是不再自動學；在「歷史紀錄」按「修正」仍然可以教默契。學到的改法在「字典」頁管理。",
       "askTitle": "讓默契從你的修改學習？",
       "askBody": "你在輸入框裡改正默契打的字（例如把「蘇帕貝斯」改成「Supabase」），默契會在這台電腦上記住，下次就寫對。只保存改過的詞，不保存整段文字，也不會送出。之後可以在設定裡改。",
@@ -1091,7 +1095,6 @@
       "rawPoint1": "全程在這台電腦，不連網",
       "rawPoint2": "免費，不需要任何帳號",
       "rawPoint3": "最快，放開後約 0.6 秒",
-      "recommended": "推薦",
       "tidySummary": "去掉贅字，改口只留最後的說法，依 App 調整格式。",
       "tidyPoint1": "只送出辨識出的文字和你的字典，聲音不會",
       "tidyPoint2": "需要 DeepSeek 的 API key（按用量付費）",
@@ -1099,12 +1102,20 @@
       "keyPlaceholder": "貼上 DeepSeek API key（sk-…）",
       "keyNote": "key 存在這台電腦的鑰匙圈，不會寫進任何檔案。還沒有 key？",
       "getKey": "到 DeepSeek 申請",
-      "skip": "先略過，用原話模式",
       "tryTitle": "在這裡試一次",
       "tryHint": "按住 {{key}}，說一句話，放開",
       "tryDone": "成功了！",
       "tryPlaceholder": "按住 {{key}} 說一句話，放開，字就會出現在這裡",
-      "tryIdeas": "試試看：中英夾雜說一句，或講錯改口「禮拜三，不對，禮拜四」"
+      "tryIdeas": "試試看：中英夾雜說一句，或講錯改口「禮拜三，不對，禮拜四」",
+      "openSettings": "打開系統設定",
+      "micWaiting": "請在跳出的視窗按「允許」。沒看到視窗？打開系統設定，把「默契」的開關打開。",
+      "micWaitingWindows": "把「麥克風存取」和「允許傳統型應用程式存取您的麥克風」都打開，再回到這裡。",
+      "accessibilityWaiting": "在系統設定的清單裡，把「默契」的開關打開，再回到這裡。",
+      "rawBadge": "馬上能用",
+      "tidyBadge": "需要 API key",
+      "noKeyYet": "還沒有 key 也能繼續：會先用原話模式，之後在設定選「整理」、貼上 key 就好。",
+      "tryIdeasRaw": "試試看：中英夾雜說一句，例如「幫我把這個 file 寄給 Amy」",
+      "atLogin": "登入時自動開啟默契（之後可以在設定裡改）"
     }
   },
   "windows": {
@@ -1168,7 +1179,8 @@
         "keySaved": "key 已存進 Windows 認證管理員"
       },
       "onboarding": {
-        "keyNote": "key 存在這台電腦的 Windows 認證管理員，不會寫進任何檔案。還沒有 key？"
+        "keyNote": "key 存在這台電腦的 Windows 認證管理員，不會寫進任何檔案。還沒有 key？",
+        "openSettings": "開啟設定"
       }
     }
   }

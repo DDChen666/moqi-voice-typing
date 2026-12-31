@@ -1,10 +1,12 @@
 // Yuyin fork: setup step 3. The slogan, and a box to try dictation right
 // here: the focused box is Moqi's own, so the first result lands in front of
-// the user instead of in some other app.
+// the user instead of in some other app. Below it, starting with the computer:
+// on unless unticked, so the key still works after a restart.
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useOsType } from "@/hooks/useOsType";
 import { useSettings } from "@/hooks/useSettings";
+import { yuyinApi } from "./api";
 import { YuyinMark } from "./YuyinLogo";
 import { StepDots } from "./onboarding/PolishStep";
 import { PrimaryButton } from "./window/ui";
@@ -15,8 +17,11 @@ import "./onboarding.css";
 export const ReadyScreen: React.FC<{ onStart: () => void }> = ({ onStart }) => {
   const { t } = useTranslation();
   const os = useOsType();
-  const { settings } = useSettings();
+  const { settings, updateSetting } = useSettings();
   const [text, setText] = useState("");
+  const [atLogin, setAtLogin] = useState(true);
+  // What to try depends on step 2: as spoken doesn't tidy a change of mind.
+  const [tidies, setTidies] = useState(false);
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const talkKey = keyLabel(
     settings?.bindings?.transcribe?.current_binding,
@@ -28,6 +33,22 @@ export const ReadyScreen: React.FC<{ onStart: () => void }> = ({ onStart }) => {
     const id = setTimeout(() => boxRef.current?.focus(), 900);
     return () => clearTimeout(id);
   }, []);
+
+  useEffect(() => {
+    yuyinApi
+      .getConfig()
+      .then((c) => setTidies(c.level !== "raw"))
+      .catch((e) => console.error("Failed to read the clean-up level:", e));
+  }, []);
+
+  const start = async () => {
+    try {
+      await updateSetting("autostart_enabled", atLogin);
+    } catch (e) {
+      console.error("Failed to save opening at login:", e);
+    }
+    onStart();
+  };
 
   return (
     <div className="yy-ready h-screen w-full flex flex-col items-center justify-center p-8 bg-background">
@@ -79,17 +100,31 @@ export const ReadyScreen: React.FC<{ onStart: () => void }> = ({ onStart }) => {
           className="w-full resize-none px-4 py-3.5 rounded-[12px] bg-surface text-[15px] leading-relaxed text-text placeholder:text-muted outline-none shadow-[0_0_0_0.5px_var(--color-hairline)] focus:shadow-[0_0_0_2px_var(--color-logo-primary),0_4px_14px_rgba(0,113,227,0.1)] select-text"
         />
         <p className="m-0 text-center text-[12px] text-muted">
-          {t("moqi.onboarding.tryIdeas")}
+          {tidies
+            ? t("moqi.onboarding.tryIdeas")
+            : t("moqi.onboarding.tryIdeasRaw")}
         </p>
       </div>
 
       <PrimaryButton
         className="yy-rise mt-7"
         style={{ "--i": 4 } as React.CSSProperties}
-        onClick={onStart}
+        onClick={start}
       >
         {t("onboarding.ready.start")}
       </PrimaryButton>
+      <label
+        className="yy-rise mt-3 flex items-center gap-2 text-[12px] text-muted cursor-pointer"
+        style={{ "--i": 5 } as React.CSSProperties}
+      >
+        <input
+          type="checkbox"
+          checked={atLogin}
+          onChange={(e) => setAtLogin(e.target.checked)}
+          className="accent-logo-primary"
+        />
+        {t("moqi.onboarding.atLogin")}
+      </label>
     </div>
   );
 };

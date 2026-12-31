@@ -19,6 +19,8 @@ const LOCAL_DONE_DURATION: Duration = Duration::from_millis(1400);
 const FALLBACK_DURATION: Duration = Duration::from_millis(1600);
 /// A failure needs reading, and the user should notice it.
 const FAILED_DURATION: Duration = Duration::from_millis(2600);
+/// Long enough to read the correction and reach its undo button.
+const LEARNED_DURATION: Duration = Duration::from_secs(6);
 
 /// After a successful paste: a check mark, or a short notice that the raw
 /// transcript was pasted because the clean-up failed. Then the pill leaves.
@@ -38,6 +40,43 @@ pub fn show_result(app: &AppHandle, outcome: Option<PolishOutcome>) {
 pub fn show_failed(app: &AppHandle) {
     crate::overlay::show_result_overlay(app, "failed");
     hide_later(app, FAILED_DURATION);
+}
+
+/// What the pill shows when a correction was just learned.
+#[derive(Clone, serde::Serialize)]
+struct LearnedEvent {
+    from: String,
+    to: String,
+    /// How many more were learned from the same edit.
+    more: usize,
+}
+
+/// A correction the user made in place was just learned: say so, with a
+/// button to undo it. Learning in silence meant a wrong lesson (影片 → 硬片)
+/// was only found by its damage. `generation` is the dictation it came from:
+/// nothing is shown once another has started, whose pill it would cover.
+pub fn show_learned(app: &AppHandle, from: &str, to: &str, more: usize, generation: u64) {
+    use tauri::Emitter;
+    let event = LearnedEvent {
+        from: from.to_string(),
+        to: to.to_string(),
+        more,
+    };
+    let handle = app.clone();
+    let shown = app.run_on_main_thread(move || {
+        if session::generation() != generation {
+            return;
+        }
+        if let Err(e) = handle.emit_to("recording_overlay", "yuyin-learned", event) {
+            log::warn!("Failed to tell the pill what was learned: {e}");
+            return;
+        }
+        crate::overlay::show_result_overlay(&handle, "learned");
+        hide_later(&handle, LEARNED_DURATION);
+    });
+    if let Err(e) = shown {
+        log::warn!("Failed to show what was learned: {e}");
+    }
 }
 
 /// Hide the "copied" notice after the usual time.

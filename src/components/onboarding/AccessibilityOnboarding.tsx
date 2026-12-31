@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { commands } from "@/bindings";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { YuyinMark } from "@/yuyin/YuyinLogo"; // Yuyin fork
+import { yuyinApi } from "@/yuyin/api"; // Yuyin fork
 import { ModelRow, useMoqiModel } from "@/yuyin/onboarding/ModelRow"; // Yuyin fork
 import { PrimaryButton } from "@/yuyin/window/ui"; // Yuyin fork
 import { Accessibility, Mic, Check, Loader2 } from "lucide-react";
@@ -283,10 +284,18 @@ const AccessibilityOnboarding: React.FC<AccessibilityOnboardingProps> = ({
     };
   }, []);
 
+  // Yuyin fork: an entry left by an older signature, or an earlier "Don't
+  // Allow", keeps macOS from asking.
+  const forgetOldEntry = (microphone: boolean) =>
+    yuyinApi.forgetPermission(microphone).catch((e) => {
+      console.warn("Failed to clear the old permission entry:", e);
+    });
+
   const handleGrantAccessibility = async () => {
     if (preview) return;
 
     try {
+      await forgetOldEntry(false);
       await requestAccessibilityPermission();
       setPermissions((prev) => ({ ...prev, accessibility: "waiting" }));
       startPolling();
@@ -303,6 +312,7 @@ const AccessibilityOnboarding: React.FC<AccessibilityOnboardingProps> = ({
       if (isWindows) {
         await commands.openMicrophonePrivacySettings();
       } else {
+        await forgetOldEntry(true);
         await requestMicrophonePermission();
       }
 
@@ -310,6 +320,17 @@ const AccessibilityOnboarding: React.FC<AccessibilityOnboardingProps> = ({
       startPolling();
     } catch (error) {
       console.error("Failed to request microphone permission:", error);
+      toast.error(t("onboarding.permissions.errors.requestFailed"));
+    }
+  };
+
+  // Yuyin fork: macOS asks for each permission once. Dismissed or denied, the
+  // row said "waiting" for ever; this opens the page where it is switched on.
+  const openSettings = async (microphone: boolean) => {
+    try {
+      await yuyinApi.openPrivacySettings(microphone);
+    } catch (error) {
+      console.error("Failed to open the system settings:", error);
       toast.error(t("onboarding.permissions.errors.requestFailed"));
     }
   };
@@ -342,6 +363,8 @@ const AccessibilityOnboarding: React.FC<AccessibilityOnboardingProps> = ({
     status: PermissionStatus,
     onGrant: () => void,
     grantLabel: string,
+    waitingHint: string,
+    onOpenSettings: () => void,
   ) => (
     <div className="flex items-center gap-3 px-4 py-3.5">
       <span
@@ -353,7 +376,7 @@ const AccessibilityOnboarding: React.FC<AccessibilityOnboardingProps> = ({
       <div className="flex-1 min-w-0">
         <h3 className="text-[13px] font-semibold text-text">{title}</h3>
         <p className="text-[12px] text-text/60 leading-snug mt-0.5">
-          {description}
+          {status === "waiting" ? waitingHint : description}
         </p>
       </div>
       {status === "granted" ? (
@@ -362,9 +385,18 @@ const AccessibilityOnboarding: React.FC<AccessibilityOnboardingProps> = ({
           {t("onboarding.permissions.granted")}
         </span>
       ) : status === "waiting" ? (
-        <span className="flex items-center gap-1.5 text-[12px] text-text/50 shrink-0">
-          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          {t("onboarding.permissions.waiting")}
+        <span className="flex items-center gap-2 shrink-0">
+          <Loader2
+            className="w-3.5 h-3.5 animate-spin text-text/50"
+            aria-label={t("onboarding.permissions.waiting")}
+          />
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="px-3 py-[5px] rounded-full bg-fill text-text text-[12px] font-medium hover:brightness-95 transition"
+          >
+            {t("moqi.onboarding.openSettings")}
+          </button>
         </span>
       ) : (
         <button
@@ -413,6 +445,10 @@ const AccessibilityOnboarding: React.FC<AccessibilityOnboardingProps> = ({
               isWindows
                 ? t("accessibility.openSettings")
                 : t("onboarding.permissions.grant"),
+              isWindows
+                ? t("moqi.onboarding.micWaitingWindows")
+                : t("moqi.onboarding.micWaiting"),
+              () => openSettings(true),
             )}
           {showAccessibilityPermission &&
             renderRow(
@@ -423,6 +459,8 @@ const AccessibilityOnboarding: React.FC<AccessibilityOnboardingProps> = ({
               permissions.accessibility,
               handleGrantAccessibility,
               t("onboarding.permissions.grant"),
+              t("moqi.onboarding.accessibilityWaiting"),
+              () => openSettings(false),
             )}
           <ModelRow model={model} />
         </div>

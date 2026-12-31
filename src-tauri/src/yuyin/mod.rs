@@ -28,6 +28,7 @@ pub mod focus_return;
 pub mod hardware;
 pub mod learn;
 pub mod level_boost;
+pub mod log_file;
 pub mod output;
 pub mod paste_check;
 pub mod polish;

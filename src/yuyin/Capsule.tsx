@@ -3,6 +3,7 @@
 import { listen } from "@tauri-apps/api/event";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { yuyinApi } from "./api";
 import "./capsule.css";
 import { reducedMotion } from "./springs";
 
@@ -13,7 +14,8 @@ export type CapsuleState =
   | "done"
   | "fallback"
   | "copied"
-  | "failed";
+  | "failed"
+  | "learned";
 
 type WritingContext = "chat" | "to_ai" | "notes" | "other";
 interface ContextEvent {
@@ -27,6 +29,14 @@ interface ContextEvent {
   editing: boolean;
   /** The text will be written in another language. */
   translating: boolean;
+}
+
+/** A correction just learned from the user's own edit (output.rs). */
+interface LearnedEvent {
+  from: string;
+  to: string;
+  /** How many more were learned from the same edit. */
+  more: number;
 }
 
 const BARS = 13;
@@ -142,6 +152,8 @@ export const Capsule: React.FC<CapsuleProps> = ({
   const [ctx, setCtx] = useState<ContextEvent | null>(null);
   const [intro, setIntro] = useState(false);
   const [polishing, setPolishing] = useState(false);
+  const [learned, setLearned] = useState<LearnedEvent | null>(null);
+  const [undone, setUndone] = useState(false);
 
   // Microphone level (16 FFT buckets) and the writing context from the backend.
   useEffect(() => {
@@ -158,6 +170,10 @@ export const Capsule: React.FC<CapsuleProps> = ({
         setIntro(true);
         clearTimeout(introTimer);
         introTimer = setTimeout(() => setIntro(false), INTRO_MS);
+      }),
+      listen<LearnedEvent>("yuyin-learned", (e) => {
+        setLearned(e.payload);
+        setUndone(false);
       }),
     ];
     return () => {
@@ -279,7 +295,17 @@ export const Capsule: React.FC<CapsuleProps> = ({
     const width = shell.offsetWidth; // layout width, unaffected by transforms
     shell.style.width = "";
     cap.style.width = `${width}px`;
-  }, [state, showCtx, showTimer, handsFree, polishing, ctx]);
+  }, [state, showCtx, showTimer, handsFree, polishing, ctx, learned, undone]);
+
+  const undoLearned = async () => {
+    if (!learned) return;
+    try {
+      await yuyinApi.setLearned(learned.from, learned.to, false);
+      setUndone(true);
+    } catch (e) {
+      console.error("Failed to undo a learned correction:", e);
+    }
+  };
 
   const classes = [
     "yy-cap",
@@ -401,6 +427,28 @@ export const Capsule: React.FC<CapsuleProps> = ({
             <>
               <span className="yy-amber" />
               <span className="yy-status">{t("overlay.yuyin.failed")}</span>
+            </>
+          )}
+          {state === "learned" && learned && (
+            <>
+              <span className="yy-status">
+                {undone
+                  ? t("overlay.yuyin.learnedUndone")
+                  : t("overlay.yuyin.learned")}
+                {!undone && (
+                  <span className="yy-pair">
+                    <span className="yy-clip">{learned.from}</span>
+                    <span aria-hidden="true">{"→"}</span>
+                    <span className="yy-clip">{learned.to}</span>
+                    {learned.more > 0 && <span>{`+${learned.more}`}</span>}
+                  </span>
+                )}
+              </span>
+              {!undone && (
+                <button type="button" className="yy-undo" onClick={undoLearned}>
+                  {t("overlay.yuyin.learnedUndo")}
+                </button>
+              )}
             </>
           )}
           {state === "copied" && (

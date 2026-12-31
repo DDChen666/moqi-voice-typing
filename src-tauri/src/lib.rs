@@ -46,7 +46,7 @@ pub use transcription_coordinator::TranscriptionCoordinator;
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Listener, Manager};
 use tauri_plugin_autostart::MacosLauncher;
-use tauri_plugin_log::{Builder as LogBuilder, RotationStrategy, Target, TargetKind};
+use tauri_plugin_log::{Builder as LogBuilder, Target, TargetKind};
 
 use crate::settings::get_settings;
 
@@ -718,6 +718,8 @@ pub fn run(cli_args: CliArgs) {
             yuyin::commands::yuyin_recent_apps,
             yuyin::commands::yuyin_recommended_model,
             yuyin::commands::yuyin_report_error,
+            yuyin::commands::yuyin_open_privacy_settings,
+            yuyin::commands::yuyin_forget_permission,
             yuyin::commands::yuyin_stats,
             yuyin::commands::yuyin_history_meta,
             yuyin::commands::yuyin_repaste,
@@ -866,11 +868,6 @@ pub fn run(cli_args: CliArgs) {
         .plugin(
             LogBuilder::new()
                 .level(log::LevelFilter::Trace) // Set to most verbose level globally
-                .max_file_size(500_000)
-                // Yuyin fork: keep the last few files. One 500 KB file is
-                // about two hours of dictation, so a failure from that morning
-                // had already been overwritten when the user reported it.
-                .rotation_strategy(RotationStrategy::KeepSome(5))
                 .clear_targets()
                 .targets([
                     // Console output respects RUST_LOG environment variable. In
@@ -887,20 +884,14 @@ pub fn run(cli_args: CliArgs) {
                         move |metadata| console_filter.enabled(metadata)
                     }),
                     // File logs respect the user's settings (stored in FILE_LOG_LEVEL atomic)
-                    Target::new(if let Some(data_dir) = portable::data_dir() {
-                        TargetKind::Folder {
-                            path: data_dir.join("logs"),
-                            file_name: Some("handy".into()),
-                        }
-                    } else {
-                        TargetKind::LogDir {
-                            file_name: Some("handy".into()),
-                        }
-                    })
-                    .filter(|metadata| {
-                        let file_level = FILE_LOG_LEVEL.load(Ordering::Relaxed);
-                        metadata.level() <= level_filter_from_u8(file_level)
-                    }),
+                    // Yuyin fork: our own file, which comes back when a cleaning
+                    // app deletes it, and keeps the last few (yuyin/log_file.rs).
+                    Target::new(TargetKind::Dispatch(yuyin::log_file::target())).filter(
+                        |metadata| {
+                            let file_level = FILE_LOG_LEVEL.load(Ordering::Relaxed);
+                            metadata.level() <= level_filter_from_u8(file_level)
+                        },
+                    ),
                     // Stream logs to the webview (via the `log://log` event) so the
                     // debug panel's live log viewer can show them in real time. Only
                     // active while debug mode is on (its sole consumer), and shares the
@@ -963,6 +954,12 @@ pub fn run(cli_args: CliArgs) {
         ))
         .manage(cli_args.clone())
         .setup(move |app| {
+            // Yuyin fork: the log file waits for this (yuyin/log_file.rs).
+            match portable::app_log_dir(app.handle()) {
+                Ok(dir) => yuyin::log_file::set_dir(dir),
+                Err(e) => eprintln!("No log folder: {e}"),
+            }
+
             #[cfg(target_os = "windows")]
             log::info!(
                 "Vulkan layer policy: VK_LOADER_LAYERS_DISABLE={:?}, HANDY_KEEP_VULKAN_IMPLICIT_LAYERS={}",
