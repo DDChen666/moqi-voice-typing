@@ -4,8 +4,16 @@
 # entry of latest.json. Uploads nothing; publishing the GitHub Release is a
 # manual step (docs/發布新版.md).
 #
-#   APPLE_SIGNING_IDENTITY="Moqi Dev" scripts/macos/release.sh \
-#     --notes "這一版改了什麼" [--latest path/to/windows/latest.json]
+#   scripts/macos/release.sh --notes "這一版改了什麼" \
+#     [--latest path/to/windows/latest.json]
+#
+# Always signed with "Moqi Release" (scripts/signing_identity.sh): macOS ties
+# the user's permissions to the certificate, so another one makes everybody
+# grant them again. 1.3.0 went out signed with a development certificate.
+#
+# The .dmg and the .tar.gz are made here from a copy on the system disk, not
+# by Tauri: built on exFAT, Tauri's leave the app readable by its owner only
+# (700, as in 1.3.0), and its DMG step needs permission to control Finder.
 #
 # --latest merges the macOS entry into the latest.json the Windows release
 # made, so both platforms share one file (the app reads only one).
@@ -28,31 +36,51 @@ done
 root="${0:A:h:h:h}"
 cd "$root"
 [[ -f "$key" ]] || { echo "Updater key not found: $key" >&2; exit 1; }
-[[ -n "${APPLE_SIGNING_IDENTITY:-}" ]] || {
-  echo "Set APPLE_SIGNING_IDENTITY (a fixed identity keeps users' permissions across updates; see BUILD.md)." >&2
-  exit 1
-}
-
-# tauri.updater.conf.json turns on the updater artifacts for this build only,
-# so everyday builds don't need the key. The key goes in through the
-# environment of this one command and is never printed or written anywhere.
-TAURI_SIGNING_PRIVATE_KEY="$(cat "$key")" \
-TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${MOQI_RELEASE_KEY_PASSWORD-}" \
-  bun run tauri build --bundles app,dmg --config src-tauri/tauri.updater.conf.json
+identity="Moqi Release"
+# SHA-1 of that certificate. A name alone proves nothing: on another Mac the
+# script below would make a new certificate with the same name.
+certificate="6687270095d460ba2a3a2d076cd1e666d4d99502"
+sh scripts/signing_identity.sh "$identity" >/dev/null
+bun run tauri build --no-bundle
 
 version=$(python3 -c "import json;print(json.load(open('src-tauri/tauri.conf.json'))['version'])")
-bundle="src-tauri/target/release/bundle"
-tarball="$bundle/macos/Moqi.app.tar.gz"
-dmg="$bundle/dmg/Moqi_${version}_aarch64.dmg"
-[[ -f "$tarball.sig" ]] || { echo "No updater signature: $tarball.sig" >&2; exit 1; }
-[[ -f "$dmg" ]] || { echo "No disk image: $dmg" >&2; exit 1; }
+
+# Bundled on the system disk: on exFAT macOS keeps extended attributes in
+# "._" files, and Tauri's step that removes them fails.
+work=$(mktemp -d)
+stage=$(mktemp -d)
+chmod 755 "$stage" # mktemp makes it 700; it becomes the disk image's root
+trap 'rm -rf "$stage" "$work"' EXIT
+mkdir -p "$work/release"
+ditto --norsrc --noextattr src-tauri/target/release/handy "$work/release/handy"
+APPLE_SIGNING_IDENTITY="$identity" CARGO_TARGET_DIR="$work" \
+  bun run tauri bundle --bundles app
+app="$stage/Moqi.app"
+ditto --norsrc --noextattr "$work/release/bundle/macos/Moqi.app" "$app"
+chmod -R u+rwX,go+rX "$app"
+codesign --verify --deep --strict "$app"
+requirement=$(codesign -d -r- "$app" 2>&1)
+[[ "$requirement" == *"certificate leaf = H\"$certificate\""* ]] || {
+  echo "Not signed with the certificate 1.0.0 went out with: $requirement" >&2; exit 1; }
+[[ "$(stat -f %Lp "$app/Contents/MacOS/handy")" == 755 ]] || {
+  echo "Wrong permissions on the executable." >&2; exit 1; }
 
 out="$root/dist-release"
 mkdir -p "$out"
 update_name="Moqi_${version}_aarch64.app.tar.gz"
-cp "$dmg" "$out/"
-cp "$tarball" "$out/$update_name"
-cp "$tarball.sig" "$out/$update_name.sig"
+dmg="$out/Moqi_${version}_aarch64.dmg"
+
+# The updater's archive first: the Applications link belongs to the .dmg only.
+COPYFILE_DISABLE=1 tar -czf "$out/$update_name" -C "$stage" Moqi.app
+# The signer reads the key file itself: it is never printed or copied.
+bun run tauri signer sign --private-key-path "$key" \
+  --password "${MOQI_RELEASE_KEY_PASSWORD-}" "$out/$update_name" >/dev/null
+[[ -f "$out/$update_name.sig" ]] || { echo "No updater signature." >&2; exit 1; }
+
+ln -s /Applications "$stage/Applications"
+rm -f "$dmg"
+hdiutil create -volname Moqi -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg" >/dev/null
+hdiutil verify "$dmg" >/dev/null
 
 python3 - "$out" "$version" "$notes" "$update_name" "$latest_in" <<'EOF'
 import datetime, json, os, sys
