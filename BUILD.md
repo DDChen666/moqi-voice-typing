@@ -24,7 +24,7 @@ bun install
 bun run tauri dev
 ```
 
-- 辨識模型（Qwen3-ASR 1.7B，約 1.5 GB）第一次打開時會自動下載到 `~/Library/Application Support/tw.yuyin.dictation/models/`。
+- 辨識模型（Qwen3-ASR 1.7B，約 1.5 GB）第一次打開時會自動下載到 `~/.cache/huggingface/hub/`。
 - 靜音偵測模型 `silero_vad_v4.onnx` 已經放在 `src-tauri/resources/models/`。
 - 潤稿服務的 API key 在 App 的「設定」裡填，存在鑰匙圈；開發時不需要任何環境變數。
 
@@ -40,8 +40,11 @@ APPLE_SIGNING_IDENTITY="Moqi Dev" bun run tauri build --bundles app
 ### 發佈用的安裝檔（維護者）
 
 ```sh
-sh scripts/make_release_dmg.sh     # 用「Moqi Release」簽章，產出 dmg 並印出 SHA-256
+scripts/macos/release.sh --notes "這一版改了什麼"   # dmg、自動更新用的檔案和 latest.json，產出在 dist-release/
+sh scripts/make_release_dmg.sh                      # 只要 dmg（沒有更新用的私鑰時）
 ```
+
+完整步驟見 [發布新版](docs/發布新版.md)。兩支腳本都用「Moqi Release」簽章，也都不會上傳任何東西。
 
 - 公開版一律用同一張「Moqi Release」憑證簽章，用戶更新後權限才會保留。憑證的私鑰（`~/.config/moqi-signing/moqi-release/`）要另外備份。
 - 腳本不用 `tauri build --bundles dmg`：在 exFAT 等外接硬碟上編譯時，那樣做出的 App 權限只有擁有者能讀，用戶拖進「應用程式」後會從啟動台消失；它的視窗排版步驟也需要「控制 Finder」的權限。
